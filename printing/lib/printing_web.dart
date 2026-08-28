@@ -303,7 +303,13 @@ class PrintingPlugin extends PrintingPlatform {
   ) async* {
     await _initPlugin();
 
-    final settings = Settings()..data = document.toJS;
+    // Without this, pdf.js compiles glyph paths through `new Function`,
+    // which a Content-Security-Policy lacking 'unsafe-eval' blocks — the
+    // rasterizer then hangs forever instead of failing. pdf.js has a
+    // slightly slower eval-free code path for exactly this situation.
+    final settings = Settings()
+      ..data = document.toJS
+      ..isEvalSupported = false;
 
     if (!_hasPdfJsLib) {
       settings
