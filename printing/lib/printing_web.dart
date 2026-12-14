@@ -55,13 +55,22 @@ class PrintingPlugin extends PrintingPlatform {
 
   final _loading = Mutex();
 
-  bool get _hasPdfJsLib => web.window
-      .callMethod<js.JSBoolean>(
-        'eval'.toJS,
-        'typeof pdfjsLib !== "undefined" && pdfjsLib.GlobalWorkerOptions.workerSrc != "";'
-            .toJS,
-      )
-      .toDart;
+  /// Whether pdf.js is loaded and has a worker to hand pages to.
+  ///
+  /// Read through property access rather than `window.eval`, which a
+  /// Content-Security-Policy without 'unsafe-eval' refuses: the eval threw
+  /// before any PDF work began, so the preview and rasterizer never started.
+  bool get _hasPdfJsLib {
+    final lib = web.window.getProperty<js.JSObject?>('pdfjsLib'.toJS);
+    if (lib == null) {
+      return false;
+    }
+    final options = lib.getProperty<js.JSObject?>('GlobalWorkerOptions'.toJS);
+    if (options == null) {
+      return false;
+    }
+    return options.getProperty<js.JSAny?>('workerSrc'.toJS)?.dartify() != '';
+  }
 
   /// The base URL for loading pdf.js library
   late String _pdfJsUrlBase;
@@ -90,18 +99,14 @@ class PrintingPlugin extends PrintingPlatform {
       // import() instead of a classic <script> tag.
       final importUrl = '${_pdfJsUrlBase}pdf.min.mjs';
       final workerUrl = '${_pdfJsUrlBase}pdf.worker.min.mjs';
-      await web.window
-          .callMethod<js.JSPromise>(
-            'eval'.toJS,
-            '''
-(async function() {
-  var m = await import("$importUrl");
-  window.pdfjsLib = m;
-  m.GlobalWorkerOptions.workerSrc = "$workerUrl";
-})()'''
-                .toJS,
-          )
-          .toDart;
+      // dart:js_interop's importModule is a dynamic import() without an
+      // eval around it, so it needs nothing beyond script-src allowing the
+      // module's origin.
+      final module = await js.importModule(importUrl.toJS).toDart;
+      web.window.setProperty('pdfjsLib'.toJS, module);
+      module
+          .getProperty<js.JSObject>('GlobalWorkerOptions'.toJS)
+          .setProperty('workerSrc'.toJS, workerUrl.toJS);
     }
 
     _loading.release();
